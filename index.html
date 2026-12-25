@@ -1061,6 +1061,192 @@ button { cursor: pointer; }
     });
 
     renderAccounts();
+    
+// ===== PR.SOCIAL LIVE API CONNECTION =====
+
+const PR_WORKER_URL = "https://prsocial-api.rjf163020.workers.dev";
+
+let liveAccounts = [];
+let liveServices = [];
+
+function setApiStatus(connected, message) {
+  const topStatus = document.querySelector(".topbar-right .status-pill");
+  const apiRow = document.querySelector("#api .api-row");
+
+  if (topStatus) {
+    topStatus.textContent = message;
+    topStatus.className = "status-pill " +
+      (connected ? "status-connected" : "status-error");
+  }
+
+  if (apiRow) {
+    const info = apiRow.querySelector(".api-info p");
+    const badge = apiRow.querySelector(".status-pill");
+
+    if (info) info.textContent = connected
+      ? "Live connection to PR.social API is working."
+      : "Could not connect to PR.social API.";
+
+    if (badge) {
+      badge.textContent = connected ? "Connected" : "Connection Error";
+      badge.className = "status-pill " +
+        (connected ? "status-connected" : "status-error");
+    }
+  }
+}
+
+function renderLiveAccounts() {
+  const query = accountSearch.value.trim().toLowerCase();
+  const filtered = liveAccounts.filter(account =>
+    String(account.username || "").toLowerCase().includes(query)
+  );
+
+  accountCount.textContent = `${liveAccounts.length} / 500`;
+  overviewAccountCount.textContent = liveAccounts.length;
+  accountCapacity.textContent = Math.max(0, 500 - liveAccounts.length);
+
+  const completed = liveAccounts.reduce(
+    (sum, account) => sum + Number(account.tasks_completed || 0), 0
+  );
+
+  document.getElementById("completedTasks").textContent = completed;
+
+  if (!filtered.length) {
+    accountList.innerHTML = '<div class="empty">No accounts found.</div>';
+    return;
+  }
+
+  accountList.innerHTML = filtered.map(account => {
+    const username = escapeHTML(account.username || "Unknown");
+    const status = escapeHTML(account.status || "unknown");
+    const confirmation = escapeHTML(
+      account.confirm_state || account.confirmation_state || "unknown"
+    );
+
+    return `
+      <div class="account">
+        <div class="avatar">${username.charAt(0).toUpperCase()}</div>
+        <div class="account-info">
+          <div class="account-name">@${username}</div>
+          <div class="account-meta">
+            Status: ${status} · Confirm: ${confirmation}
+            · Tasks: ${Number(account.tasks_completed || 0)}
+          </div>
+        </div>
+        <span class="status-pill ${
+          status === "active" ? "status-connected" : "pending"
+        }">${status}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderLiveServices() {
+  const card = document.querySelector("#tasks .card");
+  if (!card) return;
+
+  if (!liveServices.length) {
+    card.innerHTML = '<div class="empty">No service data available.</div>';
+    return;
+  }
+
+  card.innerHTML = liveServices.map(service => {
+    const name = escapeHTML(service.name || service.action || "Service");
+    const id = escapeHTML(service.id ?? "—");
+    const reward = Number(service.reward || 0);
+    const available = Number(service.available || 0);
+    const slots = Number(service.slots || 0);
+    const queued = Number(service.queued || 0);
+    const delay = Number(service.delay || 0);
+
+    return `
+      <div class="task-row">
+        <div>
+          <div class="task-name">${name}</div>
+          <div class="task-id">
+            Service ID: ${id}<br>
+            Reward: $${reward.toFixed(6)} ·
+            Available: ${available}<br>
+            Slots: ${slots} · Queued: ${queued} ·
+            Delay: ${delay}s
+          </div>
+        </div>
+        <span class="status-pill status-connected">Live</span>
+      </div>
+    `;
+  }).join("");
+}
+
+async function loadPRSocialData() {
+  setApiStatus(false, "Connecting...");
+
+  try {
+    const [accountsResponse, servicesResponse] = await Promise.all([
+      fetch(PR_WORKER_URL + "/accounts"),
+      fetch(PR_WORKER_URL + "/services")
+    ]);
+
+    if (!accountsResponse.ok || !servicesResponse.ok) {
+      throw new Error("API request failed");
+    }
+
+    const accountData = await accountsResponse.json();
+    const serviceData = await servicesResponse.json();
+
+    liveAccounts = accountData.accounts || accountData.response?.accounts || [];
+    liveServices = serviceData.services || serviceData.response?.services || [];
+
+    if (!Array.isArray(liveAccounts) || !Array.isArray(liveServices)) {
+      throw new Error("Unexpected API response");
+    }
+
+    renderLiveAccounts();
+    renderLiveServices();
+    setApiStatus(true, "API Connected");
+
+    // Balance and earnings are not provided by these two endpoints.
+    document.querySelectorAll("#overview .stat-card, #earnings .stat-card")
+      .forEach(card => {
+        const label = card.querySelector(".stat-label");
+        const value = card.querySelector(".stat-value");
+        const foot = card.querySelector(".stat-foot");
+
+        if (label && value &&
+            /earnings|balance/i.test(label.textContent)) {
+          value.textContent = "Not available";
+          if (foot) foot.textContent = "Not returned by current API endpoints.";
+        }
+      });
+
+  } catch (error) {
+    console.error("PR.social API error:", error);
+    setApiStatus(false, "API Connection Error");
+    showToast("Could not load PR.social data. Try refreshing.");
+  }
+}
+
+// Use live API accounts instead of local demo accounts.
+document.getElementById("addAccountBtn").addEventListener("click", event => {
+  event.preventDefault();
+  showToast("Accounts are loaded from PR.social API.");
+});
+
+// Search live accounts.
+accountSearch.addEventListener("input", renderLiveAccounts);
+
+// Load real data when the dashboard opens.
+loadPRSocialData();
+
+// Refresh live data when requested.
+const refreshButton = document.createElement("button");
+refreshButton.className = "btn btn-secondary";
+refreshButton.textContent = "↻ Refresh API";
+refreshButton.type = "button";
+refreshButton.addEventListener("click", loadPRSocialData);
+document.querySelector(".topbar-right").appendChild(refreshButton);
+
+// ===== END PR.SOCIAL LIVE API CONNECTION =====
+
   </script>
 </body>
 </html>
