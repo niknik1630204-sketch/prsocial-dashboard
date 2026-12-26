@@ -1247,6 +1247,230 @@ document.querySelector(".topbar-right").appendChild(refreshButton);
 
 // ===== END PR.SOCIAL LIVE API CONNECTION =====
 
+(function () {
+  const WORKER = "https://prsocial-api.rjf163020.workers.dev";
+
+  let currentOrder = null;
+  let busy = false;
+
+  const panel = document.createElement("section");
+  panel.id = "prOrderPanel";
+  panel.style.cssText = `
+    background:#151f32;color:white;padding:18px;
+    margin:16px;border:1px solid #29374d;
+    border-radius:14px;
+  `;
+
+  panel.innerHTML = `
+    <h2>PR.social Order Manager</h2>
+    <p style="color:#9ca3af">Manual order control</p>
+
+    <label>Instagram Account Username</label>
+    <input id="prOrderAccount" placeholder="Enter linked username"
+      style="width:100%;padding:12px;margin:8px 0 14px;
+      box-sizing:border-box;border-radius:8px;">
+
+    <label>Service</label>
+    <select id="prOrderService"
+      style="width:100%;padding:12px;margin:8px 0 14px;
+      box-sizing:border-box;border-radius:8px;">
+      <option value="1">Follow</option>
+      <option value="2">Like</option>
+    </select>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px;">
+      <button id="prGetOrder">Get Order</button>
+      <button id="prCheckOrder" disabled>Check / Submit</button>
+      <button id="prIgnoreOrder" disabled>Ignore</button>
+      <button id="prCancelOrder" disabled>Cancel</button>
+    </div>
+
+    <div id="prOrderDetails"
+      style="margin-top:16px;padding:12px;background:#0b1120;
+      border-radius:9px;overflow-wrap:anywhere;">
+      No active order. Press Get Order when ready.
+    </div>
+    <p id="prOrderStatus" style="color:#a5b4fc;"></p>
+  `;
+
+  const main = document.querySelector("main");
+  if (!main) {
+    console.error("Dashboard main section not found.");
+    return;
+  }
+  main.prepend(panel);
+
+  const $ = id => document.getElementById(id);
+  const accountInput = $("prOrderAccount");
+  const serviceInput = $("prOrderService");
+  const details = $("prOrderDetails");
+  const status = $("prOrderStatus");
+
+  const getBtn = $("prGetOrder");
+  const checkBtn = $("prCheckOrder");
+  const ignoreBtn = $("prIgnoreOrder");
+  const cancelBtn = $("prCancelOrder");
+
+  function setBusy(value) {
+    busy = value;
+    getBtn.disabled = value || !!currentOrder;
+    checkBtn.disabled = value || !currentOrder;
+    ignoreBtn.disabled = value || !currentOrder;
+    cancelBtn.disabled = value || !currentOrder;
+  }
+
+  function showOrder(data) {
+    details.replaceChildren();
+
+    const lines = [
+      "Order ID: " + data.id,
+      "Platform: " + (data.platform || "—"),
+      "Action: " + (data.action || "—"),
+      "Service ID: " + (data.service_id || "—"),
+      "Reward: " + (data.reward ?? "—"),
+      "Expires: 10 minutes after assignment"
+    ];
+
+    lines.forEach(line => {
+      const p = document.createElement("p");
+      p.textContent = line;
+      details.appendChild(p);
+    });
+
+    if (data.url) {
+      const link = document.createElement("a");
+      link.href = data.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Open Task Link";
+      link.style.color = "#60a5fa";
+      details.appendChild(link);
+    }
+  }
+
+  async function api(path, params = {}) {
+    const url = new URL(WORKER + path);
+    Object.entries(params).forEach(([key, value]) => {
+      url.searchParams.set(key, value);
+    });
+
+    const response = await fetch(url);
+    const data = await response.json();
+
+    if (!response.ok || data.error) {
+      throw new Error(data.error || "API request failed");
+    }
+    return data;
+  }
+
+  getBtn.addEventListener("click", async () => {
+    if (busy || currentOrder) return;
+
+    const account = accountInput.value.trim();
+    const service = serviceInput.value;
+
+    if (!account) {
+      status.textContent = "Enter your linked account username.";
+      return;
+    }
+
+    if (!confirm("Take one order for " + account + "?")) return;
+
+    setBusy(true);
+    status.textContent = "Requesting order...";
+
+    try {
+      const data = await api("/getOrder", {
+        service_id: service,
+        account_identity: account
+      });
+
+      if (!data.response || !data.response.id) {
+        throw new Error("Order response is missing.");
+      }
+
+      currentOrder = {
+        id: data.response.id,
+        account: account
+      };
+
+      showOrder(data.response);
+      status.textContent = "Order received. Complete the task manually, then press Check / Submit.";
+      setBusy(false);
+    } catch (error) {
+      status.textContent = "Get Order: " + error.message;
+      setBusy(false);
+    }
+  });
+
+  checkBtn.addEventListener("click", async () => {
+    if (!currentOrder || busy) return;
+
+    if (!confirm("Submit/check this completed task?")) return;
+
+    setBusy(true);
+    status.textContent = "Checking task...";
+
+    try {
+      const data = await api("/check", {
+        order_id: currentOrder.id,
+        account_identity: currentOrder.account
+      });
+
+      if (data.status === "on_check") {
+        status.textContent =
+          "Task submitted. PR.social is checking the action; reward will be credited when verified.";
+      } else {
+        status.textContent =
+          "Success! Reward: " + (data.reward ?? "See PR.social balance");
+        currentOrder = null;
+      }
+    } catch (error) {
+      status.textContent = "Check: " + error.message;
+    }
+
+    setBusy(false);
+  });
+
+  async function releaseOrder(path, label) {
+    if (!currentOrder || busy) return;
+
+    const message = path === "/cancel"
+      ? "Cancel this order? Use only if the task link is broken."
+      : "Ignore and release this order?";
+
+    if (!confirm(message)) return;
+
+    setBusy(true);
+    status.textContent = label + " in progress...";
+
+    try {
+      await api(path, {
+        order_id: currentOrder.id,
+        account_identity: currentOrder.account
+      });
+
+      status.textContent = label + " successful. Order released.";
+      currentOrder = null;
+      details.textContent = "No active order.";
+    } catch (error) {
+      status.textContent = label + ": " + error.message;
+    }
+
+    setBusy(false);
+  }
+
+  ignoreBtn.addEventListener("click", () =>
+    releaseOrder("/ignore", "Ignore")
+  );
+
+  cancelBtn.addEventListener("click", () =>
+    releaseOrder("/cancel", "Cancel")
+  );
+
+  setBusy(false);
+})();
+
   </script>
 </body>
 </html>
